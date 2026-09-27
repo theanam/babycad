@@ -207,6 +207,15 @@ export const AlignIcon = (p) => (
     <rect x="8" y="14.5" width="7" height="4.5" rx="1.2" />
   </Svg>
 )
+/** A small block keeping station on a bigger one: what follows what. */
+export const FollowIcon = (p) => (
+  <Svg {...p}>
+    <rect x="2.5" y="9" width="6" height="6" rx="1.4" />
+    <rect x="15.5" y="4.5" width="6" height="15" rx="1.8" />
+    <path d="M10.4 12h3" />
+    <path d="m12.2 10.3 1.8 1.7-1.8 1.7" />
+  </Svg>
+)
 /** A padlock. `open` draws the shackle swung clear, for the unlocked state. */
 export const LockIcon = ({ open, ...p }) => (
   <Svg {...p}>

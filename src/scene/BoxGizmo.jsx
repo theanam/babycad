@@ -691,6 +691,21 @@ export default function BoxGizmo() {
     // belt to that pair of braces, for a pointer that was already down when
     // the lock went on.
     if (selected.some((o) => o.locked)) return
+    /*
+     * Whatever follows what was picked up comes along for the ride.
+     *
+     * A cap that follows the end of a pipe would otherwise stand still for
+     * the whole drag and land in place only when the pipe did, which reads as
+     * the link being broken rather than as the store catching up — and the
+     * store really does catch up, since a drag deliberately does not write to
+     * it until it ends.
+     *
+     * Not on a resize. A follower keeps its own size, so it cannot be scaled
+     * about the box's anchor along with everything else; what it does when
+     * the block it follows changes shape is settle onto wherever the spot has
+     * moved to, which `commitTransform` has it do the moment the drag lands.
+     */
+    const carried = kind === 'scale' ? [] : useScene.getState().carriedBySelection()
     // Whatever is about to happen, the dial standing there is about to be
     // either out of date or beside the point. `startTurn` claims it back.
     hold(null)
@@ -698,13 +713,18 @@ export default function BoxGizmo() {
     drag.current = {
       kind,
       ...extra,
+      // The blocks somebody is actually moving, as against the ones that were
+      // brought along. Only the first count as moved by hand, so a carried
+      // follower settles back onto its spot rather than rewriting where it
+      // stands against it — see `scene/follow`.
+      keep: new Set(selected.map((o) => o.id)),
       // A hole cuts what it overlaps, and the cut is worked out from the store
       // — which a drag deliberately doesn't write. With a hole anywhere in the
       // yard the drag stages itself a few times a second as well, so the cube
       // is seen to open up while the tube is still moving rather than only
       // once it lands.
       liveCut: useScene.getState().objects.some((o) => o.hole),
-      items: selected.map((o) => ({
+      items: [...selected, ...carried].map((o) => ({
         id: o.id,
         // The store object itself, for `bottomOf`: a turn has to ask the shape
         // where its lowest corner has swung to, which needs type and params.
@@ -1084,7 +1104,9 @@ export default function BoxGizmo() {
             scale: mesh.scale.toArray(),
           })
         }
-        if (d.liveCut) stageTransform(d.items.map((item) => staged(item.id)).filter(Boolean))
+        if (d.liveCut) {
+          stageTransform(d.items.map((item) => staged(item.id)).filter(Boolean), d.keep)
+        }
       }
     }
 
@@ -1156,10 +1178,11 @@ export default function BoxGizmo() {
         }
       }
       if (patches.length) {
-        stageTransform(patches)
+        stageTransform(patches, d.keep)
         const blocked = commitTransform(
           before,
-          d.kind === 'rotate' ? 'turn' : d.kind === 'scale' ? 'resize' : 'move'
+          d.kind === 'rotate' ? 'turn' : d.kind === 'scale' ? 'resize' : 'move',
+          d.keep
         )
         // A resize is written into the shape's own numbers, and a number that
         // follows a variable isn't the block's to change — say so, rather than

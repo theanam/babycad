@@ -992,6 +992,10 @@ button:disabled { cursor: default; }
 .props-btn.ghost:active { background: var(--control-hi); }
 .props-btn.ghost:disabled { opacity: 0.55; color: var(--muted-deep); }
 
+/* what a block follows: the chip naming it, and the way out, on one line */
+.follow-row { display: flex; align-items: center; gap: 8px; }
+.follow-row .param-chip { min-width: 0; flex: 1; }
+
 .numfield {
   position: relative;
   display: flex; align-items: center;

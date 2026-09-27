@@ -1,16 +1,19 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { bottomOf, useScene } from '../scene/sceneStore'
 import { AXES } from '../scene/axes'
 import { useLive } from '../scene/liveStore'
 import { angleStepFor, COLOR_NAME, PALETTE, SNAP } from '../constants'
 import { getShapeDef, SHAPE_LABEL, shownParams } from '../shapes'
-import { ColorDot, CombineIcon, CopyIcon, DrawIcon, LockIcon, ResetIcon, SplitIcon, TrashIcon } from './icons'
+import { ColorDot, CombineIcon, CopyIcon, DrawIcon, FollowIcon, LockIcon, ResetIcon, SplitIcon, TrashIcon } from './icons'
 import ParamMenu from './ParamMenu'
 import { useUI } from '../state/ui'
 import { meshInfo } from '../shapes/meshStore'
 import { digestSketch } from '../shapes/sketch/doc'
 import { sameParamValue } from '../shapes/params'
 import { sketchBounds } from '../shapes/sketch/flatten'
+import { nearestNeighbour } from '../scene/neighbour'
+import { meshes } from '../scene/meshRegistry'
+import { spotOf } from '../scene/spots'
 import { isFontReady, useFonts } from '../shapes/fontStore'
 import { toast } from './Toast'
 
@@ -363,6 +366,95 @@ const formatValue = (spec, value) => {
 }
 
 /**
+ * What this block is standing on, and whether it is holding on to it.
+ *
+ * One button, and it names what it will do: "Follow the pipe". Which pipe is
+ * not a question the rail has to answer, because the yard is already
+ * answering it — whenever anything is selected there is a line drawn to the
+ * nearest other block with the gap written on it, and that is the block this
+ * takes hold of. No target to pick, no mode to be in, nothing to aim at.
+ *
+ * Once it is following, the button is replaced by the name of what it
+ * follows, in the same chip a parameter wears when it follows a variable,
+ * because it is the same idea about places instead of numbers.
+ *
+ * The row is not there at all with nothing to follow and nothing being
+ * followed. A block alone on the plate has no use for it.
+ */
+function FollowSection({ sel, objects }) {
+  const followNearest = useScene((s) => s.followNearest)
+  const stopFollowing = useScene((s) => s.stopFollowing)
+  const setSelection = useScene((s) => s.setSelection)
+  const selectedIds = useScene((s) => s.selectedIds)
+  const dragging = useLive((s) => s.dragging)
+
+  // Measured off the live meshes, so it is the block the yard's own gap line
+  // is pointing at. Not while a drag is in flight: the meshes are moving and
+  // the rail is re-rendering every frame, and the answer is about to change
+  // anyway.
+  const near = useMemo(
+    () => (dragging ? null : nearestNeighbour(selectedIds, objects, meshes)),
+    [dragging, selectedIds, objects]
+  )
+
+  const primary = sel[0]
+  const held = primary.follows
+  const all = held && sel.every((o) => o.follows?.to === held.to && o.follows?.spot === held.spot)
+  const anchor = all && objects.find((o) => o.id === held.to)
+  if (!anchor && !near) return null
+
+  if (anchor) {
+    const what = (SHAPE_LABEL[anchor.type] ?? 'block').toLowerCase()
+    // The spot's own word for itself — "end", "top", "corner". Gone means the
+    // shape has been changed until the place stopped existing, which is about
+    // to let the block go the next time anything settles.
+    const where = spotOf(anchor.type, anchor.params, held.spot)?.label
+    return (
+      <div className="prop-row">
+        <div className="prop-label">FOLLOWS</div>
+        <div className="follow-row">
+          <button
+            className="param-chip"
+            onClick={() => setSelection([anchor.id])}
+            title={`Stays put against the ${what}'s ${where ?? 'shape'} — press to pick the ${what}`}
+          >
+            {what}
+            {where ? ` · ${where}` : ''}
+          </button>
+          <button
+            className="prop-mini"
+            onClick={stopFollowing}
+            title={`Leave it where it is and stop following the ${what}`}
+          >
+            Stop
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const what = (SHAPE_LABEL[near.type] ?? 'block').toLowerCase()
+  return (
+    <div className="prop-row">
+      <div className="prop-label">FOLLOW</div>
+      <div className="props-btns">
+        <button
+          className="props-btn"
+          onClick={() => {
+            const why = followNearest()
+            if (why) toast(why, 'warn')
+          }}
+          title={`Keep it where it is against the ${what}, even when the ${what} changes shape`}
+        >
+          <FollowIcon size={20} stroke="#fff" />
+          Follow the {what}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
  * The parameters of whatever is selected, as long as it's all one shape.
  * Mixed selections get a note instead — there is no sensible way to show a
  * gear's teeth and a sphere's rings in the same list.
@@ -646,6 +738,8 @@ export default function PropertiesPanel({ embedded = false }) {
             </div>
           </div>
         )}
+
+        <FollowSection sel={sel} objects={objects} />
 
         <div className="prop-row">
           <div className="prop-label">SOLID OR HOLE</div>

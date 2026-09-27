@@ -12,6 +12,7 @@ import { SCENE_VERSION } from '../constants'
 import { getShapeDef, normalizeParams } from '../shapes'
 import { adoptMeshes, hasMesh, meshesFor } from '../shapes/meshStore'
 import { resolvePatches, sanitizeVariables } from '../scene/variables'
+import { settleFollowers } from '../scene/follow'
 
 const SESSION_KEY = 'babycad.session.v1'
 
@@ -214,7 +215,19 @@ export function migrate(scene) {
       // which is what it was.
       locked: o.locked === true,
       parentGroupId: o.parentGroupId ?? null,
+      // Older files predate following, so `follows` is simply absent and
+      // every block comes back sitting where it was put, which is what it
+      // was doing.
+      follows: followOf(o.follows),
     }))
+
+  // A follow pointing at a block that is not in the file has nothing to hold
+  // on to. Cut here rather than left for `settleFollowers`, so the block that
+  // is saved next is honest about it.
+  {
+    const here = new Set(objects.map((o) => o.id))
+    for (const o of objects) if (o.follows && !here.has(o.follows.to)) o.follows = null
+  }
 
   // Apply the variables, so a file whose stored values disagree with its
   // variables (hand-edited, or written by a crash mid-drag) comes back in
@@ -227,7 +240,12 @@ export function migrate(scene) {
 
   return {
     version: SCENE_VERSION,
-    objects: settled,
+    // And the same for the places: a file whose stored positions disagree
+    // with what the blocks they follow now say — hand-edited, or written by
+    // an older version of a shape whose spots have since moved — comes back
+    // in agreement. It is also what unpicks a loop, if a file ever carries
+    // one, by cutting every link caught in it.
+    objects: settleFollowers(settled),
     // Only the models this build actually uses, so deleting an imported block
     // and saving does not keep carrying its triangles around forever.
     meshes: meshesFor(settled),
@@ -284,6 +302,21 @@ function scaleVariablesToMm(variables, rawObjects) {
 }
 
 const scaleTriple = (t, by) => (by === 1 ? t : t.map((n) => n * by))
+
+/**
+ * A stored `follows` record, or null. Shape only — whether the block it names
+ * is actually in the file is settled above, once they have all been read.
+ */
+const followOf = (raw) => {
+  if (!raw || typeof raw !== 'object') return null
+  if (typeof raw.to !== 'string' || typeof raw.spot !== 'string') return null
+  return {
+    to: raw.to,
+    spot: raw.spot,
+    offset: triple(raw.offset, [0, 0, 0]),
+    turn: triple(raw.turn, [0, 0, 0]),
+  }
+}
 
 const bindingsOf = (raw, known) => {
   if (!raw || typeof raw !== 'object') return null

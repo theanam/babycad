@@ -125,6 +125,41 @@ const ENDS = [
   { value: 'round', label: 'Round' },
 ]
 
+/**
+ * The two open ends of a part-swept pipe, as places another block can stand
+ * on — see `scene/spots`.
+ *
+ * The middle of the wall at each cut face, at half height, facing out along
+ * the sweep. This is the one place in the app where "the end of the pipe"
+ * exists as something with a position, and it is worked out from the radius,
+ * the wall and the sweep, so it goes where they send it. A cap standing on
+ * one stays capping it.
+ *
+ * A pipe swept the whole way round has neither, and says so by offering
+ * nothing: `scene/follow` reads that as the spot being gone and lets the
+ * block go where it stands rather than moving it somewhere invented.
+ *
+ * The profile is extruded up the internal Y, so the arc lies across X and Z
+ * and the ends face along the tangent — out of the material at the far end
+ * of the sweep, and backwards out of it at the near end.
+ */
+function pipeSpots({ radius, wall, sweep }) {
+  if (sweep >= 359.5) return []
+  const inner = Math.max(0.01, radius - wall)
+  const mid = (radius + inner) / 2
+  const arc = (sweep * Math.PI) / 180
+  return [
+    { key: 'endA', label: 'end', point: [mid, 0, 0], normal: [0, 0, -1], up: [0, 1, 0] },
+    {
+      key: 'endB',
+      label: 'end',
+      point: [mid * Math.cos(arc), 0, mid * Math.sin(arc)],
+      normal: [-Math.sin(arc), 0, Math.cos(arc)],
+      up: [0, 1, 0],
+    },
+  ]
+}
+
 export const SHAPE_DEFS = [
   {
     type: 'model',
@@ -280,6 +315,7 @@ export const SHAPE_DEFS = [
       edgeStyle(),
     ],
     build: buildPipe,
+    spots: pipeSpots,
   },
   {
     type: 'star',

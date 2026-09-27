@@ -4,7 +4,7 @@ import * as cmd from '../history/undoRedo'
 import { FOOTPRINT, MAX_HISTORY, SCENE_VERSION, SNAP_DEFAULT, SNAP_STEPS } from '../constants'
 import { groupsAbove, pack, unpack } from './clipboard'
 import { adoptMeshes, meshesFor } from '../shapes/meshStore'
-import { defaultParams, normalizeParams, SHAPE_COLOR } from '../shapes'
+import { defaultParams, normalizeParams, SHAPE_COLOR, SHAPE_LABEL } from '../shapes'
 import { resizeToParams } from '../shapes/resize'
 import { sameParamValue } from '../shapes/params'
 import { measure, restingHeight } from '../shapes/geometryCache'
@@ -12,6 +12,9 @@ import { mark, trace } from '../debug/trace'
 import { alignBounds, alignOffsets } from './align'
 import { evaluate } from './expression'
 import { meshes } from './meshRegistry'
+import { nearestNeighbour } from './neighbour'
+import { nearestSpot } from './spots'
+import { followRecord, followersOf, settleFollowers, wouldLoop } from './follow'
 import {
   resolveParams,
   resolvePatches,
@@ -58,6 +61,10 @@ export function makeObject(type, position = [], color, params) {
     // fiddly work going on around it cannot nudge it.
     locked: false,
     parentGroupId: null,
+    // Where this block stands against a named place on another one, once it
+    // has been told to follow it — see scene/follow. Null is the usual case:
+    // a block sits where it was put.
+    follows: null,
   }
 }
 
@@ -140,6 +147,19 @@ function cloneUnits(objects, groups, shift = 0, variableMap = null) {
   })
 
   const oldToNew = new Map(objects.map((o, i) => [o.id, cloned[i].id]))
+
+  // A follow travels only when the block it points at was copied too. Left
+  // pointing at the original, the copy would be pulled straight back onto the
+  // same spot as the block it was copied from and look like nothing happened;
+  // pasted into another build there is nothing there to point at at all. So a
+  // copy that did not bring its anchor with it arrives loose, where it was
+  // put, which is the one answer that is true in both cases.
+  for (let i = 0; i < objects.length; i++) {
+    const was = objects[i].follows
+    const to = was && oldToNew.get(was.to)
+    cloned[i].follows = to ? { ...was, to } : null
+  }
+
   const clonedGroups = groups.map((g) => ({
     ...g,
     id: groupIds.get(g.id),
@@ -265,8 +285,16 @@ export const useScene = create((set, get) => ({
     return { objects: st.objects, groups: st.groups, variables: st.variables }
   },
 
-  /** Run a command and record it. */
-  apply(command) {
+  /**
+   * Run a command and record it.
+   *
+   * Every write to `objects` goes through here, `record`, an undo or a live
+   * stage, and every one of them settles the followers afterwards — which is
+   * the whole reason commands can stay ignorant of them. A command patches
+   * the blocks it changed; the blocks that follow those are worked out again
+   * from what the command left behind. See `scene/follow` for `keep`.
+   */
+  apply(command, keep = null) {
     trace(`store.apply(${command.label ?? command.kind ?? 'command'})`, () =>
     set((st) => {
       const next = command.forward({
@@ -275,7 +303,7 @@ export const useScene = create((set, get) => ({
         variables: st.variables,
       })
       return {
-        objects: next.objects,
+        objects: settleFollowers(next.objects, keep),
         groups: next.groups,
         variables: next.variables,
         past: [...st.past, command].slice(-MAX_HISTORY),
@@ -285,8 +313,12 @@ export const useScene = create((set, get) => ({
   },
 
   /** Record a command whose effect is already on screen (live drags). */
-  record(command) {
-    set((st) => ({ past: [...st.past, command].slice(-MAX_HISTORY), future: [] }))
+  record(command, keep = null) {
+    set((st) => ({
+      objects: settleFollowers(st.objects, keep),
+      past: [...st.past, command].slice(-MAX_HISTORY),
+      future: [],
+    }))
   },
 
   undo() {
@@ -296,7 +328,7 @@ export const useScene = create((set, get) => ({
     const next = command.backward(st.slice())
     const alive = new Set(next.objects.map((o) => o.id))
     set({
-      objects: next.objects,
+      objects: settleFollowers(next.objects),
       groups: next.groups,
       variables: next.variables,
       past: st.past.slice(0, -1),
@@ -315,7 +347,7 @@ export const useScene = create((set, get) => ({
     const next = command.forward(st.slice())
     const alive = new Set(next.objects.map((o) => o.id))
     set({
-      objects: next.objects,
+      objects: settleFollowers(next.objects),
       groups: next.groups,
       variables: next.variables,
       past: [...st.past, command].slice(-MAX_HISTORY),
@@ -457,12 +489,19 @@ export const useScene = create((set, get) => ({
   stageParams(patch) {
     set((st) => {
       const byId = variableMap(st.variables)
+      // Settled with nothing kept: a block that follows another goes where
+      // its spot says, and the plate's own reseating — which has just moved
+      // it to keep its underside where it was — does not get a vote. That is
+      // what makes a cap track the end of a pipe while the wall slider is
+      // still being dragged.
       return {
-        objects: st.objects.map((o) => {
-          if (!patch[o.id]) return o
-          const params = settle(o, { ...o.params, ...patch[o.id] }, byId)
-          return { ...o, params, position: reseated(o, params) }
-        }),
+        objects: settleFollowers(
+          st.objects.map((o) => {
+            if (!patch[o.id]) return o
+            const params = settle(o, { ...o.params, ...patch[o.id] }, byId)
+            return { ...o, params, position: reseated(o, params) }
+          })
+        ),
       }
     })
   },
@@ -663,6 +702,85 @@ export const useScene = create((set, get) => ({
     )
   },
 
+  // ------------------------------------------------------------ following --
+
+  /**
+   * Make what is picked follow the block it is nearest.
+   *
+   * Nearest, rather than some block chosen from a list. The yard already
+   * draws a line to it and puts "14.1 mm to the pipe" on that line whenever
+   * anything is selected, so the question "follow which one" has an answer
+   * already on screen — and picking the same one the readout names means
+   * there is nothing new to learn and nothing to aim at.
+   *
+   * Which *place* on it is picked the same way: the spot nearest the block
+   * doing the following. A cap standing at the open end of a pipe is nearest
+   * that end, so that end is what it takes hold of.
+   *
+   * Nothing moves. The record is written from where the block is standing
+   * right now, so following is a promise about the future rather than a
+   * rearrangement — see `followRecord`. Returns null when it took, or a
+   * sentence saying why not.
+   */
+  followNearest() {
+    const st = get()
+    const sel = st.movableSelection()
+    if (!sel.length) return 'Nothing here is free to follow anything'
+
+    const near = nearestNeighbour(st.selectedIds, st.objects, meshes)
+    const parent = near && st.objects.find((o) => o.id === near.id)
+    if (!parent) return 'There is nothing else on the plate to follow'
+    const what = (SHAPE_LABEL[parent.type] ?? 'block').toLowerCase()
+
+    const patches = []
+    let looped = false
+    for (const o of sel) {
+      // Refused on the way in rather than stored and coped with, exactly as a
+      // sum that would wait on itself is — see `setVariableFormula`. Told
+      // now, it is a thing to undo; stored, it is two blocks that quietly
+      // stop meaning anything.
+      if (wouldLoop(st.objects, o.id, parent.id)) {
+        looped = true
+        continue
+      }
+      const spot = nearestSpot(parent, new THREE.Vector3(...o.position))
+      const follows = spot && followRecord(o, parent, spot.key)
+      if (!follows) continue
+      patches.push({ id: o.id, before: o.follows ?? null, after: follows })
+    }
+
+    if (!patches.length) {
+      return looped
+        ? `The ${what} already follows this one, so it cannot follow it back`
+        : `There is nowhere on the ${what} to stand`
+    }
+    st.apply(cmd.followObjects(patches, `follow the ${what}`))
+    return null
+  },
+
+  /** Cut the selection loose. Each block keeps exactly where it is standing. */
+  stopFollowing() {
+    const st = get()
+    const patches = st
+      .selectedObjects()
+      .filter((o) => o.follows)
+      .map((o) => ({ id: o.id, before: o.follows, after: null }))
+    if (!patches.length) return
+    st.apply(cmd.followObjects(patches, 'stop following'))
+  },
+
+  /**
+   * Everything that follows what is picked, however far down the chain.
+   *
+   * The gizmo carries these along with a drag, so a thing meant to travel
+   * with a block travels with it while it is moving rather than catching up
+   * when it lands.
+   */
+  carriedBySelection() {
+    const st = get()
+    return followersOf(st.objects, st.selectedIds)
+  },
+
   /**
    * The blocks in the selection that are free to move.
    *
@@ -679,19 +797,22 @@ export const useScene = create((set, get) => ({
   },
 
   /** Live transform during a gizmo drag — deliberately outside the history. */
-  stageTransform(patches) {
+  stageTransform(patches, keep = null) {
     set((st) => {
       const byId = Object.fromEntries(patches.map((p) => [p.id, p]))
       return {
-        objects: st.objects.map((o) => {
-          const p = byId[o.id]
-          if (!p) return o
-          const next = { ...o }
-          if (p.position) next.position = p.position
-          if (p.rotation) next.rotation = p.rotation
-          if (p.scale) next.scale = p.scale
-          return next
-        }),
+        objects: settleFollowers(
+          st.objects.map((o) => {
+            const p = byId[o.id]
+            if (!p) return o
+            const next = { ...o }
+            if (p.position) next.position = p.position
+            if (p.rotation) next.rotation = p.rotation
+            if (p.scale) next.scale = p.scale
+            return next
+          }),
+          keep ?? new Set(patches.map((p) => p.id))
+        ),
       }
     })
   },
@@ -710,7 +831,7 @@ export const useScene = create((set, get) => ({
    *
    * Returns the parameters it had to refuse, so the caller can say why.
    */
-  commitTransform(before, label = 'move') {
+  commitTransform(before, label = 'move', keep = null) {
     const st = get()
     const patches = []
     const reverts = {}
@@ -748,11 +869,17 @@ export const useScene = create((set, get) => ({
     }
     if (patches.length) {
       const command = cmd.transformObjects(patches, label)
+      // Everything that moved counts as moved by hand unless the caller says
+      // otherwise — so nudging a block that follows another rewrites how it
+      // stands against its spot rather than being dragged back onto it. The
+      // gizmo does say otherwise, for the blocks it carried along because
+      // they follow something that was picked up. See `scene/follow`.
+      const moved = keep ?? new Set(Object.keys(before))
       // A baked resize rewrites what is already staged, so its command has to
       // be *run*; a plain move is only recorded, since the move already
       // happened on the way in.
-      if (baked) st.apply(command)
-      else st.record(command)
+      if (baked) st.apply(command, moved)
+      else st.record(command, moved)
     }
     return [...blocked]
   },
@@ -778,7 +905,9 @@ export const useScene = create((set, get) => ({
       if (fold.undoParams) was.params = fold.undoParams
       patches.push({ id: o.id, before: was, after: fold.after })
     }
-    if (patches.length) st.apply(cmd.transformObjects(patches, label))
+    if (patches.length) {
+      st.apply(cmd.transformObjects(patches, label), new Set(patches.map((p) => p.id)))
+    }
     return [...blocked]
   },
 
@@ -814,7 +943,7 @@ export const useScene = create((set, get) => ({
       })
     }
     if (!patches.length) return false
-    st.apply(cmd.transformObjects(patches, 'align'))
+    st.apply(cmd.transformObjects(patches, 'align'), new Set(patches.map((p) => p.id)))
     return true
   },
 
@@ -894,7 +1023,7 @@ export const useScene = create((set, get) => ({
         },
       }
     })
-    st.apply(cmd.transformObjects(patches, 'mirror'))
+    st.apply(cmd.transformObjects(patches, 'mirror'), new Set(patches.map((p) => p.id)))
     return true
   },
 
@@ -1098,7 +1227,14 @@ export const useScene = create((set, get) => ({
     if (!sel.length) return
     const removing = new Set(sel.map((o) => o.id))
     const deadGroups = st.groups.filter((g) => g.memberIds.every((id) => removing.has(id)))
-    st.apply(cmd.deleteObjects(sel, deadGroups))
+    // A block left following something that is no longer there lets go where
+    // it stands — `settleFollowers` would do that on its own, but silently,
+    // and the undo would then bring the pipe back with the caps no longer
+    // attached to it. Carried in the command, the link comes back too.
+    const orphans = st.objects
+      .filter((o) => !removing.has(o.id) && o.follows && removing.has(o.follows.to))
+      .map((o) => ({ id: o.id, before: o.follows, after: null }))
+    st.apply(cmd.deleteObjects(sel, deadGroups, orphans))
     set({ selectedIds: [], ...NO_MODE })
   },
 

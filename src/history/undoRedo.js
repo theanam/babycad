@@ -52,21 +52,51 @@ export function addObjects(added, addedGroups = [], label, addedVariables = []) 
  * Delete objects (and any groups left empty by the deletion). The inverse
  * puts both back, which is why we capture the removed groups too.
  */
-export function deleteObjects(removedObjects, removedGroups = []) {
+/**
+ * @param orphans `[{ id, before, after }]` of the `follows` records on blocks
+ *   that were following one of the deleted ones. They have to let go, and the
+ *   letting go belongs to this step: settled silently instead, an undo would
+ *   bring the pipe back with the caps no longer attached to it.
+ */
+export function deleteObjects(removedObjects, removedGroups = [], orphans = []) {
   const objIds = removedObjects.map((o) => o.id)
   const groupIds = removedGroups.map((g) => g.id)
+  const cut = Object.fromEntries(orphans.map((p) => [p.id, { follows: p.after }]))
+  const restore = Object.fromEntries(orphans.map((p) => [p.id, { follows: p.before }]))
   return {
     label: 'delete',
     forward: (s) => ({
       ...s,
-      objects: withoutIds(s.objects, objIds),
+      objects: patchObjects(withoutIds(s.objects, objIds), cut),
       groups: s.groups.filter((g) => !groupIds.includes(g.id)),
     }),
     backward: (s) => ({
       ...s,
-      objects: [...s.objects, ...removedObjects],
+      objects: [...patchObjects(s.objects, restore), ...removedObjects],
       groups: [...s.groups, ...removedGroups],
     }),
+  }
+}
+
+/**
+ * One block taking hold of a place on another, or letting go of it.
+ *
+ * `patches` is `[{ id, before, after }]` of whole `follows` records — the
+ * record, not a field of it, because letting go is `null` and there is no
+ * half-way state worth expressing.
+ *
+ * Nothing about where the blocks *are* is in here. Taking hold is written
+ * from where a block is already standing, so it never moves anything, and
+ * everything after that is worked out again by `settleFollowers` on the way
+ * out of the store. See `scene/follow`.
+ */
+export function followObjects(patches, label = 'follow') {
+  const after = Object.fromEntries(patches.map((p) => [p.id, { follows: p.after }]))
+  const before = Object.fromEntries(patches.map((p) => [p.id, { follows: p.before }]))
+  return {
+    label,
+    forward: (s) => ({ ...s, objects: patchObjects(s.objects, after) }),
+    backward: (s) => ({ ...s, objects: patchObjects(s.objects, before) }),
   }
 }
 
