@@ -174,8 +174,42 @@ export function buildWedge({ width, height, depth }) {
   return g
 }
 
+/**
+ * The inside of a half-round end, from the outer rim across to the inner one.
+ *
+ * A swept pipe is a channel with two cut ends, and a cut end is square. Round
+ * it and the channel finishes the way a real bent tube does — the wall's own
+ * thickness turned into a half circle — which is what somebody is after when
+ * they stand a cylinder at each end of a C by hand.
+ *
+ * The half circle lives in the profile the pipe is extruded from, so it is
+ * eight more points on one loop rather than two more solids: it follows the
+ * radius and the wall for free, and there is nothing to keep in place
+ * afterwards.
+ *
+ * `theta` is where along the sweep the end sits and `side` is which way the
+ * cap bulges — `+1` past the end of the sweep, `-1` before its start. Only
+ * the points *between* the two rims come back: the rims themselves are
+ * already on the contour, and repeating one leaves a zero-length edge that
+ * the wall normals divide by.
+ */
+function capArc(theta, side, mid, half, steps) {
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
+  const out = []
+  for (let i = 1; i < steps; i++) {
+    // Along the radius at φ = 0, across the tangent at φ = π/2, back to the
+    // other rim at φ = π.
+    const phi = (Math.PI * i) / steps
+    const r = half * Math.cos(phi)
+    const t = half * Math.sin(phi) * side
+    out.push({ x: (mid + r) * cos - t * sin, y: (mid + r) * sin + t * cos })
+  }
+  return out
+}
+
 /** A hollow tube. A partial sweep gives a capped channel rather than a ring. */
-export function buildPipe({ radius, wall, height, sides, sweep, edge, edgeStyle }) {
+export function buildPipe({ radius, wall, height, sides, sweep, ends, edge, edgeStyle }) {
   const outer = radius
   const inner = Math.max(0.01, radius - wall)
   const arc = rad(sweep)
@@ -201,11 +235,29 @@ export function buildPipe({ radius, wall, height, sides, sweep, edge, edgeStyle 
     contour = arcPoints(outer, sides)
     holes = [arcPoints(inner, sides).reverse()]
   } else {
-    // One closed loop: out along the outer arc, back along the inner one.
+    // One closed loop: out along the outer arc, back along the inner one —
+    // and, when the ends are round, across a half circle at each turn rather
+    // than straight over the wall.
     const steps = Math.max(2, Math.round((sides * arc) / TAU))
+    const mid = (outer + inner) / 2
+    const half = (outer - inner) / 2
+    // Two half-round ends that reach each other make one self-crossing loop,
+    // and a self-crossing loop triangulates into rubbish that both the
+    // exporter and the cutter choke on. They reach at both ends of the range
+    // — a sliver of a sweep, and a ring all but closed, where the gap left in
+    // the C is narrower than the wall is thick — so the test is on the chord
+    // between the two ends rather than on the sweep. No room, and the ends
+    // stay flat, which is at least a shape.
+    const room = mid * Math.sin(arc / 2) > half * 1.02
+    const capSteps = ends === 'round' && room ? Math.max(4, Math.round(sides / 4)) : 0
     contour = [
       ...arcPoints(outer, steps, 0, arc, false),
+      ...(capSteps ? capArc(arc, 1, mid, half, capSteps) : []),
       ...arcPoints(inner, steps, arc, -arc, false),
+      // Walked from the inner rim back out, so its points arrive in the order
+      // the loop is travelling. `side` is still the way it bulges, which at
+      // the start of the sweep is backwards.
+      ...(capSteps ? capArc(0, -1, mid, half, capSteps).reverse() : []),
     ]
   }
   const [c, h] = windContours(contour, holes)

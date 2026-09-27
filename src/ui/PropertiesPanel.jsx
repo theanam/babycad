@@ -3,7 +3,7 @@ import { bottomOf, useScene } from '../scene/sceneStore'
 import { AXES } from '../scene/axes'
 import { useLive } from '../scene/liveStore'
 import { angleStepFor, COLOR_NAME, PALETTE, SNAP } from '../constants'
-import { getShapeDef, SHAPE_LABEL } from '../shapes'
+import { getShapeDef, SHAPE_LABEL, shownParams } from '../shapes'
 import { ColorDot, CombineIcon, CopyIcon, DrawIcon, LockIcon, ResetIcon, SplitIcon, TrashIcon } from './icons'
 import ParamMenu from './ParamMenu'
 import { useUI } from '../state/ui'
@@ -417,7 +417,11 @@ function ShapeSection({ sel }) {
       {def.blurb && <div className="prop-hint prop-blurb">{def.blurb}</div>}
 
       <div className="param-list">
-        {def.params.map((spec) => {
+        {/* Only the parameters that mean something for the numbers this shape
+            is holding — a pipe swept the whole way round has no ends to ask
+            about. Read off the first block, the same one every other value in
+            this list is read off. */}
+        {shownParams(primary.type, primary.params).map((spec) => {
           // By value, not by reference: a drawing is an object, so two
           // blocks holding the same drawing would otherwise read as mixed.
           const mixed = sel.some((o) => !sameParamValue(o.params[spec.key], primary.params[spec.key]))

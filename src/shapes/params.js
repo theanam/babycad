@@ -10,6 +10,10 @@
  *
  * `kind` is one of 'number' | 'int' | 'bool' | 'choice' | 'text' | 'mesh' |
  * 'sketch'.
+ *
+ * A spec may also carry `when(params)`, which says whether the parameter is
+ * worth showing for the values the shape is currently holding — see
+ * `visibleSpecs`.
  */
 import { digestSketch, normalizeSketch } from './sketch/doc'
 
@@ -167,6 +171,21 @@ export function coerce(spec, value) {
     }
   }
 }
+
+/**
+ * The parameters worth showing for the values a shape is holding.
+ *
+ * Some parameters only mean something in certain company: a pipe's Ends are
+ * about the two cut faces a part-sweep leaves, and a pipe swept the whole way
+ * round has neither. A spec says so with `when(params)`.
+ *
+ * Hidden is not the same as dropped. The value stays in `params`, stays in
+ * the cache key and stays in the file, so winding a sweep back from a whole
+ * turn brings the ends back the way they were set rather than as the default
+ * — which is the difference between a control that gets out of the way and
+ * one that quietly forgets things.
+ */
+export const visibleSpecs = (specs, params) => specs.filter((s) => !s.when || s.when(params))
 
 /** Fill in every parameter the shape declares, dropping anything it doesn't. */
 export function normalize(specs, raw) {

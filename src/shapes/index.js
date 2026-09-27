@@ -17,7 +17,7 @@
  * fresh shape drops with a 20 mm footprint, the size of the yard's grid
  * squares, so anything placed sits on the grid like a building block.
  */
-import { choice, deg, defaultsOf, int, mesh, normalize, num, paramsKey, sketch, text } from './params'
+import { choice, deg, defaultsOf, int, mesh, normalize, num, paramsKey, sketch, text, visibleSpecs } from './params'
 import {
   buildCone,
   buildCube,
@@ -103,6 +103,26 @@ const sweep = () => deg('sweep', 'Sweep', 360, { min: 10, max: 360, step: 10 })
 const HAND = [
   { value: 'right', label: 'Right' },
   { value: 'left', label: 'Left' },
+]
+
+/**
+ * How a part-swept pipe finishes.
+ *
+ * Flat is the cut face the extrusion leaves, and is what every pipe was
+ * before this — so the default is not a style anybody chose, it is the old
+ * shape kept exactly. Round takes the wall's own thickness across as a half
+ * circle, which is the bent tube people are picturing when they stand a
+ * cylinder at each end of a C by hand and then have to keep the two in place
+ * every time the radius moves.
+ *
+ * `when` hides it on a pipe swept the whole way round: a closed ring has no
+ * ends, so the buttons would be asking about something that is not there.
+ * The value is still kept — see `shapes/params` — so a pipe wound back and
+ * forth past a whole turn does not lose the ends it was given.
+ */
+const ENDS = [
+  { value: 'flat', label: 'Flat' },
+  { value: 'round', label: 'Round' },
 ]
 
 export const SHAPE_DEFS = [
@@ -255,6 +275,7 @@ export const SHAPE_DEFS = [
       size('height', 'Height', 20),
       smoothness(48),
       sweep(),
+      choice('ends', 'Ends', 'flat', ENDS, { when: (p) => p.sweep < 359.5 }),
       edge(),
       edgeStyle(),
     ],
@@ -360,5 +381,7 @@ export const SHAPE_LABEL = Object.fromEntries(SHAPE_DEFS.map((d) => [d.type, d.l
 export const SHAPE_COLOR = Object.fromEntries(SHAPE_DEFS.map((d) => [d.type, d.color]))
 
 export const defaultParams = (type) => defaultsOf(getShapeDef(type).params)
+/** The parameters worth showing for what this shape currently holds. */
+export const shownParams = (type, params) => visibleSpecs(getShapeDef(type).params, params)
 export const normalizeParams = (type, raw) => normalize(getShapeDef(type).params, raw)
 export const keyOfParams = (type, params) => type + paramsKey(getShapeDef(type).params, params)
