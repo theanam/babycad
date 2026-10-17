@@ -142,6 +142,40 @@ export function takeLegacyProjects() {
   }
 }
 
+/* ---------------------------------------------------------------- tour -- */
+
+const TOUR_KEY = 'babycad.tour.v1'
+
+/**
+ * Whether to play the tour, answered once per browser.
+ *
+ * The answer is written down the moment it is asked, so the tour plays on the
+ * first visit and never again — a refresh halfway through included. Somebody
+ * who wants it back has the Help sheet.
+ *
+ * A browser that already holds anything of ours belongs to somebody who was
+ * here before the tour existed. They know their way around, so they are
+ * marked as having seen it and left to get on. Asked before anything else at
+ * startup writes a key, or the answer would be "yes, somebody was here" on
+ * every first visit.
+ *
+ * Storage that refuses to be read gets a no. With nowhere to remember the
+ * answer the tour would open on every single visit, and once is the promise.
+ */
+export function claimFirstTour() {
+  try {
+    if (localStorage.getItem(TOUR_KEY)) return false
+    let returning = false
+    for (let i = 0; i < localStorage.length; i++) {
+      if (localStorage.key(i)?.startsWith('babycad.')) returning = true
+    }
+    localStorage.setItem(TOUR_KEY, new Date().toISOString())
+    return !returning
+  } catch {
+    return false
+  }
+}
+
 /** The single build the old autosave held, if this is the first run since. */
 export function takeLegacyAutosave() {
   const scene = readJSON(LEGACY_AUTOSAVE_KEY, null)

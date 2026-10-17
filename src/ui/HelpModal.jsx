@@ -55,7 +55,7 @@ const GESTURES = [
  * that Z is up, that resizing writes into the shape's own millimetres, that
  * everything lives in this browser and nowhere else.
  */
-export default function HelpModal({ onClose, onShowWelcome, touch = false }) {
+export default function HelpModal({ onClose, onShowWelcome, onTour, touch = false }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
     document.addEventListener('keydown', onKey)
@@ -515,7 +515,15 @@ export default function HelpModal({ onClose, onShowWelcome, touch = false }) {
             New to it? The <strong>welcome screen</strong> has a few example builds worth taking
             apart.
           </div>
-          <button className="foot-btn" onClick={onShowWelcome} title="Show the welcome screen">
+          <button className="foot-btn" onClick={onTour} title="Play the picture tour from the start">
+            Take the tour
+          </button>
+          <button
+            className="foot-btn"
+            style={{ marginLeft: 0 }}
+            onClick={onShowWelcome}
+            title="Show the welcome screen"
+          >
             Show me the examples
           </button>
         </div>

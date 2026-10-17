@@ -239,6 +239,13 @@ export const MirrorIcon = (p) => (
     <path d="M15 6.5 20 12l-5 5.5z" />
   </Svg>
 )
+/** A play button in a circle: the picture tour. */
+export const PlayIcon = (p) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M10 8.6v6.8l5.6-3.4z" />
+  </Svg>
+)
 /** The empty plate: start with nothing on it. */
 export const BlankIcon = (p) => (
   <Svg {...p}>

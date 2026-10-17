@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { EXAMPLES } from '../examples'
 import { REPO_URL } from '../links'
 import ExampleArt from './ExampleArt'
-import { BlankIcon, GithubIcon, HelpIcon, OpenIcon } from './icons'
+import { BlankIcon, GithubIcon, HelpIcon, OpenIcon, PlayIcon } from './icons'
 
 /** The three that exist to show the app off, and the rest, which are objects. */
 const FEATURED = EXAMPLES.filter((e) => e.feature)
@@ -20,7 +20,7 @@ const THINGS = EXAMPLES.filter((e) => !e.feature)
  * puts the screen away, which on a first visit leaves it up, because with no
  * document open there is nothing behind it to reveal.
  */
-export default function WelcomeScreen({ onBlank, onDismiss, onExample, onHelp, onOpenFile }) {
+export default function WelcomeScreen({ onBlank, onDismiss, onExample, onHelp, onOpenFile, onTour }) {
   useEffect(() => {
     // Escape puts the screen away; it does not start a build. Getting out of
     // the way of something and asking for a new document are different things,
@@ -123,6 +123,10 @@ export default function WelcomeScreen({ onBlank, onDismiss, onExample, onHelp, o
           <button className="foot-btn" style={{ marginLeft: 0 }} onClick={onHelp}>
             <HelpIcon size={20} stroke="#C8B6FF" />
             How this works
+          </button>
+          <button className="foot-btn" style={{ marginLeft: 0 }} onClick={onTour}>
+            <PlayIcon size={20} stroke="#C8B6FF" />
+            Take the tour
           </button>
           <a
             className="foot-btn"

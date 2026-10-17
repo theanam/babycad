@@ -40,6 +40,7 @@ import { isSvg, readSvgFile } from './io/importSvg'
 import { warmFontsFor } from './shapes/fontStore'
 import { warmUnion } from './shapes/sketch/union'
 import HelpModal from './ui/HelpModal'
+import Tour from './ui/Tour'
 import SketchEditor from './ui/sketch/SketchEditor'
 import { adoptTrace, dropTrace } from './ui/sketch/trace'
 import TabStrip from './ui/TabStrip'
@@ -49,6 +50,7 @@ import { isDirty, useDocs } from './state/documents'
 import { useUI } from './state/ui'
 import { canUseFileSystem, openFromDisk, saveToDisk } from './io/files'
 import {
+  claimFirstTour,
   isStorageAvailable,
   migrate,
   readSession,
@@ -140,6 +142,9 @@ export default function App() {
   // choosing what to work on. Help can also ask for it over open work.
   const [welcomeAsked, setWelcomeAsked] = useState(false)
   const welcoming = docs.length === 0 || welcomeAsked
+  // The tour plays by itself once, on a first visit, and after that only when
+  // somebody asks for it from Help or the welcome screen.
+  const [touring, setTouring] = useState(false)
 
   /* ----------------------------------------------------------- startup -- */
 
@@ -151,6 +156,10 @@ export default function App() {
     // first tab twice would leave a stray empty one every time.
     if (started.current) return
     started.current = true
+
+    // First, before anything below writes a key of its own — the tour's
+    // question is whether this browser has seen BabyCAD before.
+    if (claimFirstTour()) setTouring(true)
 
     const store = useDocs.getState()
     const { session, droppedModels } = readSession()
@@ -712,6 +721,10 @@ export default function App() {
             setSheet(null)
             setWelcomeAsked(true)
           }}
+          onTour={() => {
+            setSheet(null)
+            setTouring(true)
+          }}
         />
       )}
       {closing && (
@@ -755,8 +768,11 @@ export default function App() {
           onExample={startExample}
           onOpenFile={onOpenFile}
           onHelp={() => setSheet('help')}
+          onTour={() => setTouring(true)}
         />
       )}
+
+      {touring && <Tour touch={touch} onClose={() => setTouring(false)} />}
 
       <Toasts />
     </>
